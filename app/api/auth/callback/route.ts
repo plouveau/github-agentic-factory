@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { getConfig } from "../../../../lib/config";
 import { verifyAttempt, createSession, deleteSession } from "../../../../lib/session";
 
