@@ -8,13 +8,15 @@ Tableau de bord de consultation et de lancement des workflows GitHub Actions et 
 2. Dans **Repository permissions**, accordez **Actions: Read and write** pour le lancement et **Contents: Read-only** pour lire les branches et les définitions de workflows (Metadata est accordé automatiquement). La consultation des workflows et exécutions reste possible avec Actions en lecture ; branches et paramètres nécessitent Contents en lecture. Après modification des permissions, faites approuver les nouvelles permissions aux installations concernées.
 3. Installez l'application sur les comptes et dépôts concernés, puis autorisez-la avec le compte utilisateur. Les dépôts visibles sont l'intersection des droits de l'utilisateur et des dépôts de l'installation. Une organisation peut nécessiter l'approbation de l'application ou une session SAML SSO active.
 4. Copiez le **Client ID** et générez un **Client secret** depuis les paramètres de l'application. Ne les commitez pas. Une clé privée GitHub App n'est pas nécessaire pour cette authentification utilisateur.
-5. Créez `.env.local` :
+5. Si vous n'avez pas déjà de fichier `.env`, copiez l'exemple :
 
-```dotenv
-APP_URL=http://localhost:3000
-GITHUB_CLIENT_ID=à-renseigner
-GITHUB_CLIENT_SECRET=à-renseigner
+```sh
+cp .env.example .env
 ```
+
+Renseignez `GITHUB_CLIENT_ID` et `GITHUB_CLIENT_SECRET` dans `.env`, puis adaptez `APP_URL` si nécessaire. Ne copiez pas l'exemple par-dessus une configuration existante. `.env` et ses variantes locales sont ignorés par Git ; seul `.env.example`, sans secrets, est destiné à être versionné.
+
+Next.js charge `.env` automatiquement. En développement et en production, `.env.local` peut remplacer ses valeurs ; les variables déjà définies dans l'environnement du processus restent prioritaires. En mode test, Next.js ne charge pas `.env.local`.
 
 `APP_URL` doit être l'origine exacte utilisée par le navigateur, sans chemin ni barre oblique finale. HTTP est accepté uniquement sur localhost en mode développement. En production, configurez une origine HTTPS et le callback correspondant ; placez l'application derrière un proxy HTTPS de confiance.
 
