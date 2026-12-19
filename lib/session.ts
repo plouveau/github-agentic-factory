@@ -1,10 +1,9 @@
-import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
+import { randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 type Session = { token: string; expiresAt: number };
-type Attempt = { verifier: string; expiresAt: number };
-type Store = { sessions: Map<string, Session>; attempts: Map<string, Attempt> };
+type Store = { sessions: Map<string, Session>; attemptKey: Buffer };
 const globalStore = globalThis as typeof globalThis & { githubSessionStore?: Store };
-const store = globalStore.githubSessionStore ??= { sessions: new Map(), attempts: new Map() };
+const store = globalStore.githubSessionStore ??= { sessions: new Map(), attemptKey: randomBytes(32) };
 const random = () => randomBytes(32).toString("base64url");
 const SESSION_TTL = 60 * 60 * 1000;
 const ATTEMPT_TTL = 10 * 60 * 1000;
@@ -16,19 +15,29 @@ function prune<T extends { expiresAt: number }>(map: Map<string, T>) {
 }
 
 export function createAttempt() {
-  prune(store.attempts);
   const state = random();
   const verifier = random();
-  store.attempts.set(state, { verifier, expiresAt: Date.now() + ATTEMPT_TTL });
-  return { state, challenge: createHash("sha256").update(verifier).digest("base64url") };
+  const payload = Buffer.from(JSON.stringify({ state, verifier, expiresAt: Date.now() + ATTEMPT_TTL })).toString("base64url");
+  const signature = createHmac("sha256", store.attemptKey).update(payload).digest("base64url");
+  return { state, cookie: `${payload}.${signature}`, challenge: createHash("sha256").update(verifier).digest("base64url") };
 }
 
-export function consumeAttempt(state: string | null, cookie: string | undefined): string | null {
-  if (!state || !cookie || !/^[A-Za-z0-9_-]{43}$/.test(state) || !/^[A-Za-z0-9_-]{43}$/.test(cookie) ||
-      !timingSafeEqual(Buffer.from(state), Buffer.from(cookie))) return null;
-  const attempt = store.attempts.get(state);
-  store.attempts.delete(state);
-  return attempt && attempt.expiresAt > Date.now() ? attempt.verifier : null;
+export function verifyAttempt(state: string | null, cookie: string | undefined): string | null {
+  if (!state || !cookie || !/^[A-Za-z0-9_-]{43}$/.test(state) || cookie.length > 512) return null;
+  const parts = cookie.split(".");
+  if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]{43}$/.test(parts[1])) return null;
+  const expected = createHmac("sha256", store.attemptKey).update(parts[0]).digest("base64url");
+  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(parts[1]))) return null;
+  try {
+    const attempt = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    if (typeof attempt.state !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(attempt.state) ||
+        typeof attempt.verifier !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(attempt.verifier) ||
+        typeof attempt.expiresAt !== "number" || attempt.expiresAt <= Date.now() ||
+        !timingSafeEqual(Buffer.from(state), Buffer.from(attempt.state))) return null;
+    return attempt.verifier;
+  } catch {
+    return null;
+  }
 }
 
 export function createSession(token: string, expiresIn?: number) {

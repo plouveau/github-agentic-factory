@@ -45,7 +45,7 @@ export function createGitHubService(token: string, fetcher: typeof fetch = fetch
     }
     if (response.status === 401) throw new GitHubError("authentication", "Votre autorisation GitHub a expiré ou a été révoquée. Reconnectez-vous.");
     if (response.status === 403 || response.status === 404) {
-      if (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0") {
+      if (response.status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after"))) {
         throw new GitHubError("unavailable", "La limite de requêtes GitHub est atteinte. Réessayez plus tard.");
       }
       throw new GitHubError("authorization", "Accès GitHub refusé ou ressource inaccessible. Vérifiez vos droits et l’installation de l’application.");
@@ -65,7 +65,7 @@ export function createGitHubService(token: string, fetcher: typeof fetch = fetch
       const items = data[key];
       if (!Array.isArray(items)) throw new GitHubError("unavailable", "La réponse de GitHub est invalide.");
       result.push(...items as T[]);
-      if (items.length < 100) return result;
+      if (items.length < 100 || (Number.isSafeInteger(data.total_count) && data.total_count === result.length)) return result;
     }
     throw new GitHubError("unavailable", "La liste GitHub dépasse la limite de pagination de l’application.");
   }

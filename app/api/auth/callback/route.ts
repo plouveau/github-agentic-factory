@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getConfig } from "../../../../lib/config";
-import { consumeAttempt, createSession, deleteSession } from "../../../../lib/session";
+import { verifyAttempt, createSession, deleteSession } from "../../../../lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     response.headers.set("Referrer-Policy", "no-referrer");
     return response;
   };
-  const verifier = consumeAttempt(request.nextUrl.searchParams.get("state"), request.cookies.get("github_oauth_state")?.value);
+  const verifier = verifyAttempt(request.nextUrl.searchParams.get("state"), request.cookies.get("github_oauth_state")?.value);
   const code = request.nextUrl.searchParams.get("code");
   if (!verifier || !code || request.nextUrl.searchParams.has("error")) return fail();
   let tokenResponse: Response;

@@ -2,20 +2,31 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createGitHubService } from "../lib/github.ts";
-import { createAttempt, consumeAttempt, createSession, getSession, deleteSession } from "../lib/session.ts";
+import { createAttempt, verifyAttempt, createSession, getSession, deleteSession } from "../lib/session.ts";
 import { getConfig } from "../lib/config.ts";
 
 const repo = (id, pull = true) => ({ id, name: `repo-${id}`, full_name: `owner/repo-${id}`, owner: { login: "owner" }, permissions: { pull } });
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
 
-test("OAuth state is single-use, bound to its cookie and uses PKCE", () => {
-  const { state, challenge } = createAttempt();
-  assert.equal(consumeAttempt(state, "x".repeat(43)), null);
-  assert.equal(consumeAttempt("é".repeat(43), "x".repeat(43)), null);
-  const verifier = consumeAttempt(state, state);
+test("OAuth attempt is bound to an authenticated, expiring cookie and uses PKCE", (t) => {
+  const { state, challenge, cookie } = createAttempt();
+  assert.equal(verifyAttempt(state, "x".repeat(43)), null);
+  assert.equal(verifyAttempt("é".repeat(43), cookie), null);
+  assert.equal(verifyAttempt("x".repeat(43), cookie), null);
+  const [payload, signature] = cookie.split(".");
+  assert.equal(verifyAttempt(state, `${payload}.${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`), null);
+  const verifier = verifyAttempt(state, cookie);
   assert.ok(verifier);
-  assert.equal(consumeAttempt(state, state), null);
   assert.equal(challenge, createHash("sha256").update(verifier).digest("base64url"));
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 601000);
+  assert.equal(verifyAttempt(state, cookie), null);
+});
+
+test("unclaimed OAuth attempts cannot exhaust server-side attempt storage", () => {
+  for (let i = 0; i < 10001; i++) createAttempt();
+  const { state, cookie } = createAttempt();
+  assert.ok(verifyAttempt(state, cookie));
 });
 
 test("sessions expire, are opaque and can be removed", async () => {
@@ -102,4 +113,19 @@ test("GitHub errors are explicit and never include the token", async () => {
   }
   const limited = createGitHubService("example-token", async () => json({}, 403, { "x-ratelimit-remaining": "0" }));
   await assert.rejects(() => limited.getUser(), (error) => error.kind === "unavailable");
+  const secondary = createGitHubService("example-token", async () => json({}, 403, { "retry-after": "60", "x-ratelimit-remaining": "123" }));
+  await assert.rejects(() => secondary.getUser(), (error) => error.kind === "unavailable");
+});
+
+test("pagination accepts exactly 10000 items but rejects a larger list", async () => {
+  for (const total of [10000, 10001]) {
+    let pages = 0;
+    const service = createGitHubService("example-token", async () => {
+      pages++;
+      return json({ total_count: total, installations: Array.from({ length: 100 }, (_, id) => ({ id, permissions: {} })) });
+    });
+    if (total === 10000) assert.deepEqual(await service.listRepositories(), []);
+    else await assert.rejects(() => service.listRepositories(), (error) => error.kind === "unavailable");
+    assert.equal(pages, 100);
+  }
 });
