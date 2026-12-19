@@ -40,7 +40,7 @@ node --test tests/*.test.mjs
 
 Les tests Node utilisent le support natif de TypeScript de Node 22.18 ou supérieur ; le reste de l'application conserve les prérequis Next.js ci-dessus.
 
-Le lint Biome vérifie `app`, `lib` et `tests` sans reformater les fichiers. Les avertissements échouent également la vérification, exécutée automatiquement à l'ouverture d'une pull request, mais pas lors des commits suivants. La règle CSS `noDescendingSpecificity` est désactivée uniquement pour `app/globals.css` afin de préserver la cascade existante.
+Le lint Biome vérifie `app`, `lib` et `tests` sans reformater les fichiers. Les avertissements échouent également la vérification, exécutée automatiquement à l'ouverture, à la mise à jour et à la réouverture d'une pull request. Une nouvelle exécution annule la précédente si elle est encore en cours pour la même pull request. La règle CSS `noDescendingSpecificity` est désactivée uniquement pour `app/globals.css` afin de préserver la cascade existante.
 
 ## Sécurité et limites
 
