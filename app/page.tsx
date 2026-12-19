@@ -31,7 +31,7 @@ const navigation: { href: string; label: string; icon: IconName }[] = [
   { href: "#artifacts", label: "Artefacts", icon: "box" },
 ];
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ repository?: string; auth_error?: string }> }) {
+export default async function Home({ searchParams }: { searchParams: Promise<{ repository?: string; run?: string; workflow?: string; ref?: string; dispatch?: string; auth_error?: string }> }) {
   const params = await searchParams;
   const config = getConfig();
   const session = config ? getSession((await cookies()).get("github_session")?.value) : null;
@@ -88,7 +88,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
           </section>
 
           <div className="content">
-            {session && config ? <Dashboard token={session.token} selected={params.repository} /> : <>
+            {session && config ? <Dashboard token={session.token} selected={params.repository} selectedRun={params.run} selectedWorkflow={params.workflow} selectedRef={params.ref} dispatchResult={params.dispatch} /> : <>
             <section id="connection" className="connection-banner" aria-labelledby="connection-title">
               <div className="banner-icon"><Icon name="github" size={23} /></div>
               <div className="banner-copy"><span className="section-kicker">POUR COMMENCER</span><h2 id="connection-title">Connectez votre environnement GitHub</h2><p>{!config ? "La configuration GitHub App est absente ou invalide. Consultez le guide de configuration." : params.auth_error ? "La connexion a échoué ou a été annulée. Réessayez." : "Autorisez l’application GitHub pour consulter les dépôts auxquels vous avez accès."}</p></div>
@@ -97,8 +97,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ r
             <section id="workflows" className="activity-section">
               <div className="empty-state"><div><h3>Workflows et exécutions</h3><p>Connectez GitHub pour consulter vos données.</p></div></div>
             </section>
+            <section id="artifacts" className="activity-section"><div className="empty-state"><p>Connectez GitHub pour consulter les artefacts.</p></div></section>
             </>}
-            <section id="artifacts" className="activity-section"><div className="empty-state"><p>Les artefacts et le lancement des workflows seront disponibles dans une prochaine étape.</p></div></section>
           </div>
         </main>
         <footer><span>© Agentic Factory <span className="footer-divider">/</span> Un espace pour avancer.</span><a href="https://github.com/plouveau/github-agentic-factory" target="_blank" rel="noreferrer">Voir le projet sur GitHub <Icon name="external" size={14} /></a></footer>

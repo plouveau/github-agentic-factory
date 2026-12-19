@@ -1,11 +1,11 @@
 # Agentic Factory
 
-Tableau de bord de consultation des workflows GitHub Actions et Agentic Workflows et de leurs exécutions. GitHub est la source de vérité. Le lancement, les artefacts et le suivi approfondi ne sont pas encore disponibles.
+Tableau de bord de consultation et de lancement des workflows GitHub Actions et Agentic Workflows et de leurs exécutions. GitHub est la source de vérité.
 
 ## Configuration GitHub App
 
 1. Créez une [GitHub App](https://github.com/settings/apps/new). Indiquez comme **Callback URL** `http://localhost:3000/api/auth/callback` pour le développement local, ou l'URL HTTPS publique correspondante en production. Désactivez les webhooks si vous n'en avez pas besoin.
-2. Dans **Repository permissions**, accordez **Actions: Read-only** (Metadata est accordé automatiquement). Aucune permission d'écriture n'est nécessaire pour cette couche.
+2. Dans **Repository permissions**, accordez **Actions: Read and write** pour le lancement et **Contents: Read-only** pour lire les branches et les définitions de workflows (Metadata est accordé automatiquement). La consultation des workflows et exécutions reste possible avec Actions en lecture ; branches et paramètres nécessitent Contents en lecture. Après modification des permissions, faites approuver les nouvelles permissions aux installations concernées.
 3. Installez l'application sur les comptes et dépôts concernés, puis autorisez-la avec le compte utilisateur. Les dépôts visibles sont l'intersection des droits de l'utilisateur et des dépôts de l'installation. Une organisation peut nécessiter l'approbation de l'application ou une session SAML SSO active.
 4. Copiez le **Client ID** et générez un **Client secret** depuis les paramètres de l'application. Ne les commitez pas. Une clé privée GitHub App n'est pas nécessaire pour cette authentification utilisateur.
 5. Créez `.env.local` :
@@ -43,4 +43,12 @@ L'autorisation utilise OAuth avec état aléatoire et PKCE. La tentative est con
 
 Ce stockage est volontairement limité à **un seul processus serveur** : un redémarrage déconnecte les utilisateurs et invalide les tentatives OAuth, et plusieurs processus ou instances ne partagent pas les sessions ni la clé de signature des tentatives. Il ne convient pas à un déploiement distribué ou sans état ; un stockage de sessions partagé et sécurisé est nécessaire avant un tel déploiement. Aucun renouvellement de jeton n'est implémenté. Le stockage des tentatives ne peut plus être saturé par les requêtes de connexion, mais l'application n'impose pas de limite de débit par client ; en production, configurez un proxy de confiance limitant les requêtes de connexion et de callback par client, sans faire confiance à des en-têtes IP fournis par les clients.
 
-Avant chaque lecture de workflows ou d'exécution, le service reconsulte les installations et dépôts accessibles avec le jeton utilisateur ; GitHub applique aussi les permissions effectives à chaque requête. Les listes sont paginées jusqu'à 100 pages ; au-delà, une erreur explicite est affichée au lieu d'une liste partielle. L'interface serveur `GitHubService` fournit les listes et `getRun` pour la couche suivante ; toute opération de lancement future devra vérifier séparément ses droits d'écriture et ne doit pas réutiliser les autorisations de lecture comme preuve de droit au lancement.
+Avant chaque lecture, le service reconsulte les installations et dépôts accessibles avec le jeton utilisateur ; GitHub applique aussi les permissions effectives à chaque requête. Pour lancer un workflow, l'installation doit avoir Actions en écriture et l'utilisateur les droits d'écriture sur le dépôt. Le serveur vérifie de nouveau ces droits, la branche, le workflow et ses paramètres ; les mutations exigent une session et une origine autorisée. Les listes sont paginées jusqu'à 100 pages ; au-delà, une erreur explicite est affichée au lieu d'une liste partielle.
+
+## Utilisation et limites
+
+Sélectionnez un dépôt, puis un workflow actif et une branche ; vérifiez les paramètres et lancez-le. Le workflow doit déclarer `workflow_dispatch` sur la branche sélectionnée et sur la branche par défaut, comme l'exige GitHub. Les types de paramètres `string`, `choice`, `boolean`, `number` et `environment` sont pris en charge. La définition est relue au lancement ; une définition non prise en charge doit être lancée sur GitHub. Ne saisissez jamais de secrets dans les paramètres : utilisez les secrets GitHub du dépôt ou de l'environnement.
+
+Une réponse positive confirme seulement que GitHub a accepté la demande : l'API ne garantit pas ici l'identifiant de l'exécution correspondante. Aucun rapprochement approximatif n'est effectué. En cas de réponse perdue ou d'erreur serveur GitHub, le résultat est également non confirmé ; consultez l'historique avant de réessayer pour éviter un doublon. L'actualisation est manuelle. Sélectionnez une exécution pour voir son statut, les jobs, étapes et métadonnées des artefacts ; les journaux et téléchargements sont ouverts sur GitHub, qui vérifie leurs permissions. Les artefacts expirés ne sont plus téléchargeables. Annulation et relance restent accessibles sur GitHub et ne sont pas proposées dans l'application.
+
+La connexion et les opérations réelles nécessitent une GitHub App configurée et une installation autorisée ; les tests automatisés utilisent des réponses GitHub simulées.
