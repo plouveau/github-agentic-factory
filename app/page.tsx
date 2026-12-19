@@ -1,4 +1,10 @@
 import type { ReactNode } from "react";
+import { cookies } from "next/headers";
+import { getConfig } from "../lib/config";
+import { getSession } from "../lib/session";
+import { Dashboard } from "./dashboard";
+
+export const dynamic = "force-dynamic";
 
 type IconName = "grid" | "workflow" | "activity" | "box" | "arrow" | "github" | "spark" | "lock" | "clock" | "external";
 
@@ -25,7 +31,10 @@ const navigation: { href: string; label: string; icon: IconName }[] = [
   { href: "#artifacts", label: "Artefacts", icon: "box" },
 ];
 
-export default function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<{ repository?: string; auth_error?: string }> }) {
+  const params = await searchParams;
+  const config = getConfig();
+  const session = config ? getSession((await cookies()).get("github_session")?.value) : null;
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main">Aller au contenu</a>
@@ -45,7 +54,7 @@ export default function Home() {
         <div className="sidebar-bottom">
           <div className="connection-card">
             <span className="connection-icon"><Icon name="github" size={20} /></span>
-            <div><strong>GitHub</strong><span>Non connecté</span></div>
+            <div><strong>GitHub</strong><span>{session ? "Session locale" : "Non connecté"}</span></div>
             <span className="status-dot muted-dot" aria-hidden="true" />
           </div>
           <p>Un espace pour vos idées.<br />Un flux pour les concrétiser.</p>
@@ -55,7 +64,7 @@ export default function Home() {
       <div className="main-shell">
         <header className="topbar">
           <div className="breadcrumbs"><span>Espace de travail</span><span className="slash">/</span><strong>Vue d’ensemble</strong></div>
-          <div className="top-status"><span className="status-dot" /> En attente de connexion</div>
+          <div className="top-status"><span className="status-dot" /> {session ? "Session locale GitHub" : "En attente de connexion"}</div>
         </header>
 
         <main id="main">
@@ -79,39 +88,17 @@ export default function Home() {
           </section>
 
           <div className="content">
+            {session && config ? <Dashboard token={session.token} selected={params.repository} /> : <>
             <section id="connection" className="connection-banner" aria-labelledby="connection-title">
               <div className="banner-icon"><Icon name="github" size={23} /></div>
-              <div className="banner-copy"><span className="section-kicker">POUR COMMENCER</span><h2 id="connection-title">Connectez votre environnement GitHub</h2><p>La connexion GitHub sera disponible dans une prochaine étape. Vos workflows et leurs exécutions apparaîtront ici une fois connectés.</p></div>
-              <span className="availability"><Icon name="lock" size={15} /> Bientôt disponible</span>
+              <div className="banner-copy"><span className="section-kicker">POUR COMMENCER</span><h2 id="connection-title">Connectez votre environnement GitHub</h2><p>{!config ? "La configuration GitHub App est absente ou invalide. Consultez le guide de configuration." : params.auth_error ? "La connexion a échoué ou a été annulée. Réessayez." : "Autorisez l’application GitHub pour consulter les dépôts auxquels vous avez accès."}</p></div>
+              {config && <a className="button button-primary" href="/api/auth/login">Se connecter à GitHub</a>}
             </section>
-
-            <div className="section-heading" id="workflows">
-              <div><span className="section-kicker">VOTRE ESPACE DE TRAVAIL</span><h2>Tout commence ici<span className="accent">.</span></h2></div>
-              <p>Une vue d’ensemble pour avancer sereinement.</p>
-            </div>
-
-            <div className="feature-grid">
-              <article className="feature-card">
-                <div className="card-top"><span className="feature-icon"><Icon name="workflow" /></span><span className="card-index">01</span></div>
-                <h3>Workflows</h3><p>Retrouvez et lancez vos workflows GitHub Actions et agentiques depuis un catalogue unique.</p>
-                <div className="card-footer"><span>Catalogue non disponible</span><Icon name="arrow" size={17} /></div>
-              </article>
-              <article className="feature-card" id="activity">
-                <div className="card-top"><span className="feature-icon"><Icon name="activity" /></span><span className="card-index">02</span></div>
-                <h3>Exécutions</h3><p>Suivez la progression de vos exécutions et identifiez rapidement les points d’attention.</p>
-                <div className="card-footer"><span>Historique non disponible</span><Icon name="arrow" size={17} /></div>
-              </article>
-              <article className="feature-card" id="artifacts">
-                <div className="card-top"><span className="feature-icon"><Icon name="box" /></span><span className="card-index">03</span></div>
-                <h3>Artefacts</h3><p>Accédez aux résultats produits par vos workflows pour les retrouver en un clin d’œil.</p>
-                <div className="card-footer"><span>Artefacts non disponibles</span><Icon name="arrow" size={17} /></div>
-              </article>
-            </div>
-
-            <section className="activity-section" aria-labelledby="activity-title">
-              <div className="activity-heading"><div><span className="section-kicker">EN UN COUP D’ŒIL</span><h2 id="activity-title">Activité récente<span className="accent">.</span></h2></div><span className="activity-subtitle"><Icon name="clock" size={16} /> Exécutions</span></div>
-              <div className="empty-state"><span className="empty-icon"><Icon name="activity" size={24} /></span><div><h3>Votre activité apparaîtra ici</h3><p>Connectez GitHub lorsqu’il sera disponible pour suivre vos dernières exécutions.</p></div></div>
+            <section id="workflows" className="activity-section">
+              <div className="empty-state"><div><h3>Workflows et exécutions</h3><p>Connectez GitHub pour consulter vos données.</p></div></div>
             </section>
+            </>}
+            <section id="artifacts" className="activity-section"><div className="empty-state"><p>Les artefacts et le lancement des workflows seront disponibles dans une prochaine étape.</p></div></section>
           </div>
         </main>
         <footer><span>© Agentic Factory <span className="footer-divider">/</span> Un espace pour avancer.</span><a href="https://github.com/plouveau/github-agentic-factory" target="_blank" rel="noreferrer">Voir le projet sur GitHub <Icon name="external" size={14} /></a></footer>
