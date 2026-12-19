@@ -34,10 +34,23 @@ Ouvrir [http://localhost:3000](http://localhost:3000). La configuration manquant
 ```sh
 npm run typecheck
 npm run build
+npm run lint
 node --test tests/*.test.mjs
 ```
 
 Les tests Node utilisent le support natif de TypeScript de Node 22.18 ou supérieur ; le reste de l'application conserve les prérequis Next.js ci-dessus.
+
+## Automatisation des issues avec GitHub Agentic Workflows
+
+Les workflows `.github/workflows/issue-to-pr.md` et `ci-fixer.md` utilisent le format Markdown natif de GitHub Agentic Workflows. Ils doivent être compilés avec `gh aw compile` et leur fichier `.lock.yml` compilé doit être versionné avec chaque source. Le workflow d'issue ne traite qu'une issue ouverte portant le label `bug` et dont le statut natif GitHub est exactement `Todo`. Il vérifie de nouveau l'état courant avant de modifier le dépôt; la prise en charge de `status_changed` dépend de la disponibilité de l'aperçu des statuts d'issues GitHub.
+
+Le lint repose sur Biome (`npm run lint`). Avant de publier, l'agent est invité à corriger lint, vérification TypeScript et tests avec au plus deux cycles de correction; des étapes post-exécution relancent ces trois contrôles de façon déterministe et empêchent la publication en cas d'échec. Les workflows installent les dépendances verrouillées sans exécuter leurs scripts de cycle de vie. Les commandes gh-aw utilisent le support expérimental AWF des étapes sandboxées : l'installation n'accède qu'au réseau Node et les contrôles n'ont aucun accès réseau. La sortie `create-pull-request` crée la branche et la PR brouillon ensemble; elle ne peut pas publier la branche séparément. La PR n'est jamais fusionnée automatiquement.
+
+La CI native exécute lint, vérification TypeScript et tests sur les PR vers `main`. Elle exige un Node.js déjà présent sur le runner en version 22.18 ou supérieure et échoue explicitement si cette condition n'est pas remplie; elle n'installe pas Node.js.
+
+GitHub ne déclenche pas les workflows CI à partir d'une PR créée ou mise à jour par le `GITHUB_TOKEN` par défaut. Pour activer les contrôles CI et les réparations ultérieures, configurez le secret Actions `GH_AW_CI_TRIGGER_TOKEN` avec un jeton finement limité ou un jeton d'application autorisé à écrire le contenu du dépôt concerné. gh-aw utilise ce jeton uniquement pour pousser un commit vide qui déclenche les événements habituels; il n'est pas transmis à l'agent. Sans ce secret, la branche et la PR peuvent être publiées, mais le CI et le workflow de correction ne seront pas déclenchés automatiquement.
+
+Le correcteur n'agit que sur les échecs du workflow `CI` pour les branches `agentic/issue-*`, avec une PR ouverte non modifiée depuis l'exécution CI en échec. Le contrôle pré-agent compte les échecs depuis la dernière réussite et s'arrête à trois (au plus deux tentatives automatiques de correction). La révision de la PR est récupérée dans un checkout séparé déclaré `data-only`; cette déclaration ne force pas l'isolation. Aucun script, hook, configuration ou code de cette révision ne doit être exécuté par les étapes hôte. `gh aw compile` signale encore deux avertissements `privileged-checkout`, pour le checkout agent de cette révision et le checkout généré pour la sortie sécurisée; ils doivent être réévalués avant le déploiement, et ne sont pas supprimés par `data-only`. L'agent inspecte et corrige la révision dans son environnement, puis le CI suivant reste la vérification faisant autorité. La limite de boucles de correction à l'intérieur d'une exécution reste une consigne à l'agent. Le workflow `workflow_run` doit déjà être présent sur la branche par défaut pour recevoir les événements. L'exécution réelle dépend aussi de la disponibilité du moteur d'inférence configuré pour gh-aw, des permissions des sorties sécurisées et du secret CI ci-dessus; la compilation seule ne les valide pas.
 
 ## Sécurité et limites
 

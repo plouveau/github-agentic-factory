@@ -3,7 +3,8 @@ import { randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypt
 type Session = { token: string; expiresAt: number };
 type Store = { sessions: Map<string, Session>; attemptKey: Buffer };
 const globalStore = globalThis as typeof globalThis & { githubSessionStore?: Store };
-const store = globalStore.githubSessionStore ??= { sessions: new Map(), attemptKey: randomBytes(32) };
+const store = globalStore.githubSessionStore ?? { sessions: new Map(), attemptKey: randomBytes(32) };
+globalStore.githubSessionStore = store;
 const random = () => randomBytes(32).toString("base64url");
 const SESSION_TTL = 60 * 60 * 1000;
 const ATTEMPT_TTL = 10 * 60 * 1000;
