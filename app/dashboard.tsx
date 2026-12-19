@@ -92,14 +92,14 @@ export async function Dashboard({ token, selected, selectedRun, selectedWorkflow
       <section id="launch" className="activity-section" aria-labelledby="launch-title">
         <div className="activity-heading"><div><span className="section-kicker">DÉCLENCHEMENT MANUEL</span><h2 id="launch-title">Lancer un workflow<span className="accent">.</span></h2></div></div>
         <p>La GitHub App doit disposer de la permission Actions en écriture et votre compte doit pouvoir écrire dans le dépôt. Ne saisissez pas de secrets dans les paramètres.</p>
-        {dispatchResult && <State><p>{({
-          accepted: "GitHub a accepté la demande, mais n’a pas identifié l’exécution : son association n’est pas confirmée. Consultez l’historique avant de relancer.",
-          uncertain: "La réponse de GitHub est incertaine : le lancement n’est pas confirmé. Consultez l’historique avant toute nouvelle tentative.",
-          authorization: "Lancement refusé : vérifiez vos droits, la permission Actions et la disponibilité du workflow.",
-          authentication: "Session GitHub expirée ou révoquée. Reconnectez-vous.",
-          unavailable: "Lancement impossible : GitHub ou le workflow est indisponible. Consultez GitHub.",
-          invalid: "Paramètres invalides ou workflow non pris en charge. Vérifiez le formulaire ou utilisez GitHub.",
-        } as Record<string, string>)[dispatchResult] ?? "Résultat inconnu. Consultez l’historique GitHub."}</p></State>}
+        {dispatchResult && <State><p>{(new Map<string, string>([
+          ["accepted", "GitHub a accepté la demande, mais n’a pas identifié l’exécution : son association n’est pas confirmée. Consultez l’historique avant de relancer."],
+          ["uncertain", "La réponse de GitHub est incertaine : le lancement n’est pas confirmé. Consultez l’historique avant toute nouvelle tentative."],
+          ["authorization", "Lancement refusé : vérifiez vos droits, la permission Actions et la disponibilité du workflow."],
+          ["authentication", "Session GitHub expirée ou révoquée. Reconnectez-vous."],
+          ["unavailable", "Lancement impossible : GitHub ou le workflow est indisponible. Consultez GitHub."],
+          ["invalid", "Paramètres invalides ou workflow non pris en charge. Vérifiez le formulaire ou utilisez GitHub."],
+        ])).get(dispatchResult) ?? "Résultat inconnu. Consultez l’historique GitHub."}</p></State>}
         {branchesError ? <State><p>{branchesError}</p></State> : branches?.length === 0 ? <State><p>Aucune branche accessible dans ce dépôt.</p></State> : branches && workflows && <form className="repository-form" action="/" method="get">
           <input type="hidden" name="repository" value={repository.id} />
           <label htmlFor="launch-workflow">Workflow</label>

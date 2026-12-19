@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGitHubService } from "../lib/github.ts";
 import { workflowInputs, validateInputs } from "../lib/workflow-inputs.ts";
+import { readRequestBody, InvalidRequestBodyError, RequestBodyTooLargeError } from "../lib/request-body.ts";
 
 const yaml = `
 on:
@@ -28,11 +29,31 @@ test("workflow dispatch schema handles supported syntax and validates supplied i
   for (const invalid of [{}, { target: "unknown" }, { target: "staging", force: "yes" }, { target: "staging", count: "NaN" }, { target: "staging", extra: "x" }]) {
     assert.throws(() => validateInputs(schema, invalid));
   }
+  const optionalString = workflowInputs("on:\n  workflow_dispatch:\n    inputs:\n      name:\n        type: string\n        default: existing\n");
+  assert.deepEqual({ ...validateInputs(optionalString, { name: "" }) }, { name: "" });
+  assert.deepEqual({ ...validateInputs(optionalString, {}) }, {});
+  const inputsYaml = (count) => `on:\n  workflow_dispatch:\n    inputs:\n${Array.from({ length: count }, (_, i) => `      input_${i}:\n        type: string\n`).join("")}`;
+  assert.equal(workflowInputs(inputsYaml(25)).length, 25);
+  assert.throws(() => workflowInputs(inputsYaml(26)));
   assert.deepEqual(workflowInputs("on: [push, workflow_dispatch]"), []);
   assert.deepEqual(workflowInputs("on:\n  workflow_dispatch:\n"), []);
   assert.equal(workflowInputs("on: push"), null);
   assert.throws(() => workflowInputs("on:\n  workflow_dispatch:\n    inputs:\n      x:\n        type: unexpected"));
   assert.throws(() => workflowInputs("on: ["));
+});
+
+test("request bodies are bounded while streaming and reject invalid UTF-8", async () => {
+  const exact = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("é")); controller.close(); } });
+  assert.equal(await readRequestBody(exact, 2), "é");
+  let cancelled = false;
+  const oversized = new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array(4)); controller.enqueue(new Uint8Array(4)); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(() => readRequestBody(oversized, 5), RequestBodyTooLargeError);
+  assert.equal(cancelled, true);
+  const invalid = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array([0xff])); controller.close(); } });
+  await assert.rejects(() => readRequestBody(invalid, 10), InvalidRequestBodyError);
 });
 
 function fixture({ actions = "write", push = true, source = yaml, networkFailure = false, malformedResponse = false } = {}) {

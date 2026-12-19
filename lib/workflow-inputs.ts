@@ -16,7 +16,7 @@ export function workflowInputs(source: string): WorkflowInput[] | null {
   if (!dispatch || typeof dispatch !== "object" || Array.isArray(dispatch)) throw new Error("Configuration workflow_dispatch invalide.");
   const inputs = (dispatch as Record<string, unknown>).inputs;
   if (inputs === undefined || inputs === null) return [];
-  if (typeof inputs !== "object" || Array.isArray(inputs) || Object.keys(inputs).length > 10) throw new Error("Paramètres workflow_dispatch invalides.");
+  if (typeof inputs !== "object" || Array.isArray(inputs) || Object.keys(inputs).length > 25) throw new Error("Paramètres workflow_dispatch invalides.");
   return Object.entries(inputs).map(([name, value]) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Paramètre de workflow invalide.");
     const input = value as Record<string, unknown>;
@@ -39,7 +39,7 @@ export function validateInputs(schema: WorkflowInput[], supplied: Record<string,
   const result: Record<string, string> = Object.create(null);
   for (const input of schema) {
     const value = supplied[input.name];
-    if (value === undefined || value === "") {
+    if (value === undefined || (value === "" && (input.type !== "string" || input.required))) {
       if (input.required && input.defaultValue === undefined) throw new Error(`Le paramètre ${input.name} est obligatoire.`);
       continue;
     }

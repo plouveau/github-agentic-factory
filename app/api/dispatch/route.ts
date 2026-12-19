@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getConfig } from "../../../lib/config";
 import { createGitHubService, GitHubError } from "../../../lib/github";
+import { readRequestBody, InvalidRequestBodyError, RequestBodyTooLargeError } from "../../../lib/request-body";
 import { getSession } from "../../../lib/session";
 
 export async function POST(request: NextRequest) {
@@ -10,8 +11,14 @@ export async function POST(request: NextRequest) {
   const session = getSession(request.cookies.get("github_session")?.value);
   if (!session) return new NextResponse("Session expirée. Reconnectez-vous.", { status: 401 });
   if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return new NextResponse("Format invalide.", { status: 415 });
-  const body = await request.text();
-  if (body.length > 100_000) return new NextResponse("Requête trop volumineuse.", { status: 413 });
+  let body: string;
+  try {
+    body = await readRequestBody(request.body, 100_000);
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) return new NextResponse("Requête trop volumineuse.", { status: 413 });
+    if (error instanceof InvalidRequestBodyError) return new NextResponse("Corps de requête invalide.", { status: 400 });
+    throw error;
+  }
   const form = new URLSearchParams(body);
   const repository = form.get("repository");
   const workflow = form.get("workflow");
