@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { getConfig } from "../../../lib/config";
 import { createGitHubService, GitHubError } from "../../../lib/github";
 import { readRequestBody, InvalidRequestBodyError, RequestBodyTooLargeError } from "../../../lib/request-body";

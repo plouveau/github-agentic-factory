@@ -33,11 +33,14 @@ Ouvrir [http://localhost:3000](http://localhost:3000). La configuration manquant
 
 ```sh
 npm run typecheck
+npm run lint
 npm run build
 node --test tests/*.test.mjs
 ```
 
 Les tests Node utilisent le support natif de TypeScript de Node 22.18 ou supérieur ; le reste de l'application conserve les prérequis Next.js ci-dessus.
+
+Le lint Biome vérifie `app`, `lib` et `tests` sans reformater les fichiers. Les avertissements échouent également la vérification, exécutée automatiquement sur les push et les pull requests. La règle CSS `noDescendingSpecificity` est désactivée uniquement pour `app/globals.css` afin de préserver la cascade existante.
 
 ## Sécurité et limites
 
