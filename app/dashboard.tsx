@@ -1,4 +1,5 @@
 import { createGitHubService, GitHubError, type Artifact, type Job, type Repository, type Run, type Workflow } from "../lib/github";
+import { RepositorySelect } from "./repository-select";
 import type { WorkflowInput } from "../lib/workflow-inputs";
 
 function message(error: unknown) {
@@ -75,11 +76,8 @@ export async function Dashboard({ token, selected, selectedRun, selectedWorkflow
       {repositories.length === 0 ? <State><div><h3>Aucun dépôt accessible</h3><p>Installez l’application GitHub sur un dépôt auquel vous avez accès, avec la permission Actions en lecture. Vérifiez également les autorisations de votre organisation.</p></div></State> :
         <form className="repository-form" action="/" method="get">
           <label htmlFor="repository">Sélectionner un dépôt</label>
-          <select id="repository" name="repository" defaultValue={repository?.id.toString() ?? ""}>
-            <option value="">Choisir un dépôt</option>
-            {repositories.map((repo) => <option key={repo.id} value={repo.id}>{repo.fullName}</option>)}
-          </select>
-          <button className="button button-primary" type="submit">Afficher</button>
+          <RepositorySelect key={repository?.id ?? ""} repositories={repositories} selectedId={repository?.id.toString() ?? ""} />
+          <noscript><button className="button button-primary" type="submit">Afficher</button></noscript>
         </form>}
       {selected && !repository && <State><p>Ce dépôt est invalide ou n’est plus accessible. Sélectionnez un dépôt disponible.</p></State>}
     </section>
