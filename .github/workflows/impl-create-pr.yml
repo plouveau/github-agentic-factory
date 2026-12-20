@@ -1,0 +1,157 @@
+name: "Factory: Create PR"
+
+run-name: "Factory [${{ inputs.pipeline_id }}] · create-pr"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pipeline_id:
+        description: "Identifiant unique du pipeline"
+        required: true
+        type: string
+      base_ref:
+        description: "Branche de base cible"
+        required: true
+        default: "main"
+        type: string
+      branch_name:
+        description: "Nom de branche factory/..."
+        required: true
+        type: string
+      plan_run_id:
+        description: "Run ID du workflow impl-plan"
+        required: true
+        type: string
+      lint_attempt:
+        description: "Nombre de corrections lint effectuées (0..2)"
+        required: false
+        default: "0"
+        type: string
+      issue_number:
+        description: "Numéro d'issue associée (optionnel)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: factory-pipeline-${{ inputs.pipeline_id }}
+  cancel-in-progress: false
+
+jobs:
+  create_pr:
+    runs-on: ubuntu-latest
+    env:
+      PIPELINE_ID: ${{ inputs.pipeline_id }}
+      BASE_REF: ${{ inputs.base_ref }}
+      BRANCH_NAME: ${{ inputs.branch_name }}
+      PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+      LINT_ATTEMPT: ${{ inputs.lint_attempt }}
+      ISSUE_NUMBER: ${{ inputs.issue_number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$BRANCH_NAME" =~ ^factory/[a-z0-9][a-z0-9._/-]{1,80}$ ]]; then
+            echo "::error::Invalid branch name '$BRANCH_NAME'."
+            exit 1
+          fi
+
+      - name: Download plan artifact
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: factory-plan
+          run-id: ${{ inputs.plan_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: /tmp/factory-plan
+
+      - name: Create or reuse draft Pull Request
+        id: pr
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXISTING_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH_NAME" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$EXISTING_PR" ]]; then
+            echo "Reusing existing open PR #$EXISTING_PR for branch $BRANCH_NAME"
+            echo "number=$EXISTING_PR" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PLAN_FILE="/tmp/factory-plan/factory-plan.md"
+          PR_TITLE="[Factory] $PIPELINE_ID"
+          PLAN_EXCERPT="_Plan indisponible dans l'artefact._"
+
+          if [[ -s "$PLAN_FILE" ]]; then
+            FIRST_HEADING=$(grep -m 1 '^# ' "$PLAN_FILE" | sed 's/^# //' | tr -d '\r' || true)
+            if [[ -n "$FIRST_HEADING" ]]; then
+              PR_TITLE="[Factory] ${FIRST_HEADING:0:90}"
+            fi
+            PLAN_EXCERPT=$(head -c 6000 "$PLAN_FILE")
+          fi
+
+          PLAN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${PLAN_RUN_ID}"
+          ISSUE_LINE=""
+          if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+            ISSUE_LINE="Closes #${ISSUE_NUMBER}"
+          fi
+
+          cat <<EOF > /tmp/pr-body.md
+          ## Pipeline Factory
+
+          - **Pipeline ID** : \`$PIPELINE_ID\`
+          - **Branche** : \`$BRANCH_NAME\` → \`$BASE_REF\`
+          - **Plan d'implémentation** : [Run impl-plan]($PLAN_URL)
+          - **Corrections lint utilisées** : \`$LINT_ATTEMPT/2\`
+          ${ISSUE_LINE:+- **Issue** : $ISSUE_LINE}
+
+          > Cette Pull Request est ouverte en **draft** pendant l'exécution de la boucle CI (\`impl-ci\` / \`impl-fix-ci\`). Elle passera automatiquement en **ready for review** dès que la CI sera verte.
+
+          ---
+
+          <details>
+          <summary>Plan d'implémentation</summary>
+
+          $PLAN_EXCERPT
+
+          </details>
+          EOF
+
+          PR_URL=$(gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --base "$BASE_REF" \
+            --head "$BRANCH_NAME" \
+            --title "$PR_TITLE" \
+            --body-file /tmp/pr-body.md)
+
+          PR_NUMBER=$(gh pr view "$PR_URL" --repo "$GITHUB_REPOSITORY" --json number --jq '.number')
+          echo "Created draft PR #$PR_NUMBER ($PR_URL)"
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Factory: Draft PR Created"
+            echo "- Pipeline: \`$PIPELINE_ID\`"
+            echo "- PR: #$PR_NUMBER ($PR_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dispatch CI workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh workflow run impl-ci.yml \
+            --ref "$BASE_REF" \
+            -f "pipeline_id=$PIPELINE_ID" \
+            -f "base_ref=$BASE_REF" \
+            -f "branch_name=$BRANCH_NAME" \
+            -f "pr_number=${{ steps.pr.outputs.number }}" \
+            -f "plan_run_id=$PLAN_RUN_ID" \
+            -f "ci_attempt=0" \
+            -f "lint_attempt=$LINT_ATTEMPT" \
+            -f "issue_number=$ISSUE_NUMBER"

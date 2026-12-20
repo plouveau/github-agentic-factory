@@ -1,0 +1,250 @@
+name: "Factory: CI"
+
+run-name: "Factory [${{ inputs.pipeline_id }}] · ci (try ${{ inputs.ci_attempt }}/2)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pipeline_id:
+        description: "Identifiant unique du pipeline"
+        required: true
+        type: string
+      base_ref:
+        description: "Branche de base cible"
+        required: true
+        default: "main"
+        type: string
+      branch_name:
+        description: "Nom de branche factory/..."
+        required: true
+        type: string
+      pr_number:
+        description: "Numéro de la Pull Request associée"
+        required: true
+        type: string
+      plan_run_id:
+        description: "Run ID du workflow impl-plan"
+        required: true
+        type: string
+      ci_attempt:
+        description: "Nombre de corrections CI déjà effectuées (0..2)"
+        required: false
+        default: "0"
+        type: string
+      lint_attempt:
+        description: "Nombre de corrections lint effectuées (0..2)"
+        required: false
+        default: "0"
+        type: string
+      issue_number:
+        description: "Numéro d'issue associée (optionnel)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: factory-pipeline-${{ inputs.pipeline_id }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    env:
+      PIPELINE_ID: ${{ inputs.pipeline_id }}
+      BASE_REF: ${{ inputs.base_ref }}
+      BRANCH_NAME: ${{ inputs.branch_name }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+      CI_ATTEMPT: ${{ inputs.ci_attempt }}
+      LINT_ATTEMPT: ${{ inputs.lint_attempt }}
+      ISSUE_NUMBER: ${{ inputs.issue_number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$BRANCH_NAME" =~ ^factory/[a-z0-9][a-z0-9._/-]{1,80}$ ]]; then
+            echo "::error::Invalid branch name '$BRANCH_NAME'."
+            exit 1
+          fi
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid pr_number '$PR_NUMBER'."
+            exit 1
+          fi
+          if [[ ! "$CI_ATTEMPT" =~ ^[0-2]$ ]]; then
+            echo "::error::Invalid ci_attempt '$CI_ATTEMPT'. Expected 0, 1, or 2."
+            exit 1
+          fi
+
+      - name: Checkout factory branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch_name }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run CI checks (lint, typecheck, build, tests)
+        id: checks
+        shell: bash
+        run: |
+          set +e
+          FAILED_STEPS=()
+          : > /tmp/ci-error.log
+
+          run_check() {
+            local label="$1"
+            shift
+            echo "=== Running $label ===" | tee -a /tmp/ci-error.log
+            "$@" > /tmp/step.log 2>&1
+            local code=$?
+            cat /tmp/step.log
+            if [[ "$code" -ne 0 ]]; then
+              echo ">>> FAILED: $label (exit $code)" >> /tmp/ci-error.log
+              cat /tmp/step.log >> /tmp/ci-error.log
+              echo "" >> /tmp/ci-error.log
+              FAILED_STEPS+=("$label")
+            else
+              echo ">>> PASSED: $label" >> /tmp/ci-error.log
+            fi
+          }
+
+          run_check "lint" npm run lint
+          run_check "typecheck" npm run typecheck
+          run_check "build" npm run build
+          run_check "tests" node --test tests/*.test.mjs
+
+          set -e
+          if [[ "${#FAILED_STEPS[@]}" -eq 0 ]]; then
+            echo "status=passed" >> "$GITHUB_OUTPUT"
+            echo "failed_steps=" >> "$GITHUB_OUTPUT"
+          else
+            JOINED=$(IFS=", "; echo "${FAILED_STEPS[*]}")
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+            echo "failed_steps=$JOINED" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload CI error log
+        if: ${{ steps.checks.outputs.status == 'failed' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: factory-ci-error
+          path: /tmp/ci-error.log
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Mark PR ready for review on success
+        if: ${{ steps.checks.outputs.status == 'passed' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          gh pr ready "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+
+          cat <<EOF > /tmp/pr-success.md
+          ### ✅ Factory Pipeline réussi — PR prête pour revue
+
+          - **Pipeline** : \`$PIPELINE_ID\`
+          - **Checks CI** : \`lint\`, \`typecheck\`, \`build\`, \`tests\` ✅
+          - **Corrections lint utilisées** : \`$LINT_ATTEMPT/2\`
+          - **Corrections CI utilisées** : \`$CI_ATTEMPT/2\`
+          - **Run CI** : $RUN_URL
+          EOF
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file /tmp/pr-success.md
+
+          {
+            echo "### Factory: CI succeeded"
+            echo "- PR #$PR_NUMBER marked **Ready for review**"
+            echo "- Lint fixes: \`$LINT_ATTEMPT/2\` · CI fixes: \`$CI_ATTEMPT/2\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dispatch fix-ci on failure (attempts remaining)
+        if: ${{ steps.checks.outputs.status == 'failed' && inputs.ci_attempt != '2' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          NEXT_ATTEMPT=$((CI_ATTEMPT + 1))
+          FAILED_STEPS="${{ steps.checks.outputs.failed_steps }}"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          cat <<EOF > /tmp/pr-retry.md
+          ### 🔁 CI en échec — Lancement de \`fix-ci\` (tentative $NEXT_ATTEMPT/2)
+
+          - **Pipeline** : \`$PIPELINE_ID\`
+          - **Étapes en échec** : \`$FAILED_STEPS\`
+          - **Run CI** : $RUN_URL
+          EOF
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file /tmp/pr-retry.md
+
+          gh workflow run impl-fix-ci.lock.yml \
+            --ref "$BASE_REF" \
+            -f "pipeline_id=$PIPELINE_ID" \
+            -f "base_ref=$BASE_REF" \
+            -f "branch_name=$BRANCH_NAME" \
+            -f "pr_number=$PR_NUMBER" \
+            -f "plan_run_id=$PLAN_RUN_ID" \
+            -f "error_run_id=${{ github.run_id }}" \
+            -f "ci_attempt=$NEXT_ATTEMPT" \
+            -f "lint_attempt=$LINT_ATTEMPT" \
+            -f "issue_number=$ISSUE_NUMBER"
+
+      - name: Keep PR in draft and fail pipeline after max CI retries
+        if: ${{ steps.checks.outputs.status == 'failed' && inputs.ci_attempt == '2' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAILED_STEPS="${{ steps.checks.outputs.failed_steps }}"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          EXCERPT=$(tail -n 80 /tmp/ci-error.log)
+
+          gh label create "factory-failed" \
+            --repo "$GITHUB_REPOSITORY" \
+            --color "B60205" \
+            --description "Factory pipeline failed after max automatic fix attempts" \
+            --force || true
+          gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "factory-failed" || true
+
+          cat <<EOF > /tmp/pr-failure.md
+          ### ❌ Factory Pipeline en échec — CI toujours rouge après 2 tentatives
+
+          La Pull Request est **conservée en draft** pour reprise manuelle.
+
+          - **Pipeline** : \`$PIPELINE_ID\`
+          - **Branche** : \`$BRANCH_NAME\`
+          - **Étapes en échec** : \`$FAILED_STEPS\`
+          - **Corrections lint utilisées** : \`$LINT_ATTEMPT/2\`
+          - **Corrections CI utilisées** : \`2/2\`
+          - **Dernier run CI** : $RUN_URL (artefact \`factory-ci-error\`)
+
+          <details>
+          <summary>Extrait des erreurs CI restantes</summary>
+
+          \`\`\`text
+          $EXCERPT
+          \`\`\`
+          </details>
+          EOF
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file /tmp/pr-failure.md
+
+          {
+            echo "### Factory: CI failed after 2 fix attempts — pipeline failed"
+            echo "- PR #$PR_NUMBER kept in **draft** with failure summary and label \`factory-failed\`."
+            echo "- Failed checks: \`$FAILED_STEPS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "::error::CI still failing ($FAILED_STEPS) after 2 fix-ci attempts. PR #$PR_NUMBER left in draft."
+          exit 1
