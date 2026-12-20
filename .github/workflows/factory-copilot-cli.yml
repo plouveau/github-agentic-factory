@@ -48,14 +48,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout base branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.base_ref || 'main' }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -117,10 +117,32 @@ jobs:
             exit 1
           fi
 
-          printf '%s\n' "$TASK_INPUT" > /tmp/factory-task.txt
+          if [[ -n "$TASK_INPUT" ]]; then
+            printf '%s\n' "$TASK_INPUT" > /tmp/factory-task.txt
+          else
+            : > /tmp/factory-task.txt
+          fi
 
           if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
-            gh issue view "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --comments > /tmp/factory-issue.md
+            gh issue view "$ISSUE_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --json number,title,body,state,labels,comments \
+              | jq -r '
+                  "# Issue #\(.number): \(.title)\n",
+                  "State: \(.state)",
+                  (if (.labels | length) > 0 then "Labels: " + ([.labels[].name] | join(", ")) else empty end),
+                  "",
+                  "## Description",
+                  "",
+                  (.body // "_No description provided._"),
+                  (if (.comments | length) > 0 then
+                    "\n## Comments\n\n" + ([.comments[] | "### @" + (.author.login // "unknown") + " (" + (.createdAt // "") + ")\n\n" + (.body // "")] | join("\n\n---\n\n"))
+                  else empty end)
+                ' > /tmp/factory-issue.md
+            if [[ ! -s /tmp/factory-issue.md ]]; then
+              echo "::error::Failed to fetch issue #$ISSUE_NUMBER context."
+              exit 1
+            fi
           else
             : > /tmp/factory-issue.md
           fi
@@ -173,9 +195,14 @@ jobs:
               --allow-tool 'write(.factory-plan.md)' \
               --allow-tool 'shell(ls:*)' \
               --allow-tool 'shell(cat:*)' \
+              --allow-tool 'shell(head:*)' \
+              --allow-tool 'shell(tail:*)' \
+              --allow-tool 'shell(wc:*)' \
+              --allow-tool 'shell(echo:*)' \
               --allow-tool 'shell(find:*)' \
               --allow-tool 'shell(grep:*)' \
-              --allow-tool 'shell(git status)' \
+              --allow-tool 'shell(git status:*)' \
+              --allow-tool 'shell(git ls-files:*)' \
               --allow-tool 'shell(git log:*)' \
               --deny-tool 'shell(git push:*)' \
               --deny-tool 'shell(git commit:*)' \
@@ -226,12 +253,17 @@ jobs:
           env -u GH_TOKEN -u GITHUB_TOKEN COPILOT_GITHUB_TOKEN="$COPILOT_TOKEN" \
             copilot "${MODEL_ARGS[@]}" \
               --allow-tool 'write' \
-              --allow-tool 'shell(npm run:*)' \
-              --allow-tool 'shell(node --test:*)' \
-              --allow-tool 'shell(git status)' \
+              --allow-tool 'shell(npm:*)' \
+              --allow-tool 'shell(node:*)' \
+              --allow-tool 'shell(git status:*)' \
               --allow-tool 'shell(git diff:*)' \
+              --allow-tool 'shell(git ls-files:*)' \
               --allow-tool 'shell(ls:*)' \
               --allow-tool 'shell(cat:*)' \
+              --allow-tool 'shell(head:*)' \
+              --allow-tool 'shell(tail:*)' \
+              --allow-tool 'shell(wc:*)' \
+              --allow-tool 'shell(echo:*)' \
               --allow-tool 'shell(find:*)' \
               --allow-tool 'shell(grep:*)' \
               --deny-tool 'shell(git push:*)' \
@@ -332,11 +364,15 @@ jobs:
             env -u GH_TOKEN -u GITHUB_TOKEN COPILOT_GITHUB_TOKEN="$COPILOT_TOKEN" \
               copilot "${MODEL_ARGS[@]}" \
                 --allow-tool 'write' \
-                --allow-tool 'shell(npm run:*)' \
-                --allow-tool 'shell(git status)' \
+                --allow-tool 'shell(npm:*)' \
+                --allow-tool 'shell(git status:*)' \
                 --allow-tool 'shell(git diff:*)' \
                 --allow-tool 'shell(ls:*)' \
                 --allow-tool 'shell(cat:*)' \
+                --allow-tool 'shell(head:*)' \
+                --allow-tool 'shell(tail:*)' \
+                --allow-tool 'shell(wc:*)' \
+                --allow-tool 'shell(echo:*)' \
                 --deny-tool 'shell(git push:*)' \
                 --deny-tool 'shell(git commit:*)' \
                 --deny-tool 'shell(gh:*)' \
@@ -582,12 +618,17 @@ jobs:
             env -u GH_TOKEN -u GITHUB_TOKEN COPILOT_GITHUB_TOKEN="$COPILOT_TOKEN" \
               copilot "${MODEL_ARGS[@]}" \
                 --allow-tool 'write' \
-                --allow-tool 'shell(npm run:*)' \
-                --allow-tool 'shell(node --test:*)' \
-                --allow-tool 'shell(git status)' \
+                --allow-tool 'shell(npm:*)' \
+                --allow-tool 'shell(node:*)' \
+                --allow-tool 'shell(git status:*)' \
                 --allow-tool 'shell(git diff:*)' \
+                --allow-tool 'shell(git ls-files:*)' \
                 --allow-tool 'shell(ls:*)' \
                 --allow-tool 'shell(cat:*)' \
+                --allow-tool 'shell(head:*)' \
+                --allow-tool 'shell(tail:*)' \
+                --allow-tool 'shell(wc:*)' \
+                --allow-tool 'shell(echo:*)' \
                 --allow-tool 'shell(find:*)' \
                 --allow-tool 'shell(grep:*)' \
                 --deny-tool 'shell(git push:*)' \
@@ -616,7 +657,7 @@ jobs:
 
       - name: Upload pipeline plan and logs artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: factory-cli-logs
           path: |
