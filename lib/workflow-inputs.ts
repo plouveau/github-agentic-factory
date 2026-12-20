@@ -1,9 +1,10 @@
 import { parseDocument } from "yaml";
+import { MAX_WORKFLOW_SOURCE_BYTES } from "./workflow-parser.ts";
 
 export type WorkflowInput = { name: string; description: string; type: "string" | "boolean" | "choice" | "number" | "environment"; required: boolean; defaultValue?: string; options: string[] };
 
 export function workflowInputs(source: string): WorkflowInput[] | null {
-  if (source.length > 256_000) throw new Error("Définition de workflow trop volumineuse.");
+  if (source.length > MAX_WORKFLOW_SOURCE_BYTES) throw new Error("Définition de workflow trop volumineuse.");
   const document = parseDocument(source, { uniqueKeys: true });
   if (document.errors.length) throw new Error("Définition YAML du workflow invalide.");
   const workflow = document.toJS({ maxAliasCount: 0 }) as unknown;

@@ -37,8 +37,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     result = error instanceof GitHubError ? error.kind : "invalid";
   }
-  const target = new URL("/", config.origin);
+  const target = new URL("/workflows", config.origin);
   target.searchParams.set("repository", repository);
+  target.searchParams.set("workflow", workflow);
+  target.searchParams.set("ref", ref);
   target.searchParams.set("dispatch", result);
   target.hash = "launch";
   const response = NextResponse.redirect(target, 303);
