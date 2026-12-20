@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           TMP_DIR=$(mktemp -d)
           ARCHIVE="${TMP_DIR}/copilot-linux-x64.tar.gz"
-          curl -fsSL "https://github.com/github/copilot-cli/releases/download/${COPILOT_CLI_VERSION}/copilot-linux-x64.tar.gz" -o "$ARCHIVE"
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/github/copilot-cli/releases/download/${COPILOT_CLI_VERSION}/copilot-linux-x64.tar.gz" -o "$ARCHIVE"
           printf '%s  %s\n' "$COPILOT_CLI_SHA256" "$ARCHIVE" | sha256sum -c -
           tar -xzf "$ARCHIVE" -C "$TMP_DIR"
           mkdir -p "${HOME}/.local/bin"
