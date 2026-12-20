@@ -67,8 +67,8 @@ jobs:
       - name: Install Copilot CLI (pinned release + SHA256)
         shell: bash
         env:
-          COPILOT_CLI_VERSION: v1.0.115
-          COPILOT_CLI_SHA256: e01975bf3a73791b0c0adfdf0d7093b8616186db61b78b33604b124806808816
+          COPILOT_CLI_VERSION: v1.0.129
+          COPILOT_CLI_SHA256: b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87
         run: |
           set -euo pipefail
           TMP_DIR=$(mktemp -d)
