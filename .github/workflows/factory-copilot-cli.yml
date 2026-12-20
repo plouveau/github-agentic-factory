@@ -31,44 +31,39 @@ on:
         default: ""
         type: string
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  copilot-requests: write
+permissions: {}
+
+env:
+  COPILOT_CLI_VERSION: v1.0.129
+  COPILOT_CLI_SHA256: b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87
 
 concurrency:
   group: factory-cli-${{ inputs.issue_number || inputs.slug || github.run_id }}
   cancel-in-progress: false
 
 jobs:
-  implement:
-    name: "Plan -> Implement -> Lint -> Publish -> PR -> CI"
+  plan:
+    name: "1. Plan (Copilot CLI)"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      copilot-requests: write
+    outputs:
+      pipeline_id: ${{ steps.ctx.outputs.pipeline_id }}
+      branch_name: ${{ steps.ctx.outputs.branch_name }}
+      base_ref: ${{ steps.ctx.outputs.base_ref }}
+      issue_number: ${{ steps.ctx.outputs.issue_number }}
     steps:
       - name: Checkout base branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.base_ref || 'main' }}
-          fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install project dependencies
-        run: npm ci --ignore-scripts
-
-      # Point d'extension prévu pour une future action / setup multi-CLI (Claude Code, Codex, Kiro...)
       - name: Install Copilot CLI (pinned release + SHA256)
         shell: bash
-        env:
-          COPILOT_CLI_VERSION: v1.0.129
-          COPILOT_CLI_SHA256: b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87
         run: |
           set -euo pipefail
           TMP_DIR=$(mktemp -d)
@@ -82,7 +77,7 @@ jobs:
           rm -rf "$TMP_DIR"
           "${HOME}/.local/bin/copilot" --version
 
-      - name: Prepare pipeline context and branch name
+      - name: Prepare pipeline context and issue details
         id: ctx
         shell: bash
         env:
@@ -153,7 +148,7 @@ jobs:
           echo "issue_number=$ISSUE_NUMBER" >> "$GITHUB_OUTPUT"
 
           {
-            echo "### Factory CLI Pipeline"
+            echo "### 1. Plan — Factory CLI Pipeline"
             echo "- **Pipeline ID** : \`$PIPELINE_ID\`"
             echo "- **Branche cible** : \`$BRANCH_NAME\` (depuis \`$BASE_REF\`)"
             if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -161,7 +156,7 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: "1. Plan (agentique — Copilot CLI)"
+      - name: Generate implementation plan
         shell: bash
         env:
           COPILOT_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
@@ -222,10 +217,64 @@ jobs:
             exit 1
           fi
 
-      - name: "2. Implement (agentique — Copilot CLI)"
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: factory-plan
+          path: /tmp/factory-plan.md
+          retention-days: 7
+          if-no-files-found: error
+
+  implement:
+    name: "2. Implement & Push Branch (Copilot CLI)"
+    needs: [plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      copilot-requests: write
+    steps:
+      - name: Checkout base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.base_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install project dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Copilot CLI (pinned release + SHA256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_DIR=$(mktemp -d)
+          ARCHIVE="${TMP_DIR}/copilot-linux-x64.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/github/copilot-cli/releases/download/${COPILOT_CLI_VERSION}/copilot-linux-x64.tar.gz" -o "$ARCHIVE"
+          printf '%s  %s\n' "$COPILOT_CLI_SHA256" "$ARCHIVE" | sha256sum -c -
+          tar -xzf "$ARCHIVE" -C "$TMP_DIR"
+          mkdir -p "${HOME}/.local/bin"
+          install -m 0755 "${TMP_DIR}/copilot" "${HOME}/.local/bin/copilot"
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+          rm -rf "$TMP_DIR"
+          "${HOME}/.local/bin/copilot" --version
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: factory-plan
+          path: /tmp/factory-plan
+
+      - name: Implement plan via Copilot CLI
         shell: bash
         env:
-          BRANCH_NAME: ${{ steps.ctx.outputs.branch_name }}
+          BRANCH_NAME: ${{ needs.plan.outputs.branch_name }}
           COPILOT_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
           COPILOT_MODEL: ${{ inputs.model }}
         run: |
@@ -241,7 +290,7 @@ jobs:
           cat <<'EOF' > /tmp/prompt-implement.md
           You are the implementation agent for this repository.
 
-          Read the implementation plan in `/tmp/factory-plan.md` and implement all planned code and test changes cleanly in the repository workspace.
+          Read the implementation plan in `/tmp/factory-plan/factory-plan.md` and implement all planned code and test changes cleanly in the repository workspace.
 
           Rules:
           - Follow the existing codebase conventions (`package.json`, `biome.json`, `tsconfig.json`, `README.md`).
@@ -285,13 +334,74 @@ jobs:
             exit 1
           fi
 
-      - name: "3-4. Lint <-> Fix-Lint loop (max 2 fixes)"
+      - name: Commit and publish factory branch (déterministe)
+        shell: bash
+        env:
+          PIPELINE_ID: ${{ needs.plan.outputs.pipeline_id }}
+          BRANCH_NAME: ${{ needs.plan.outputs.branch_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$BRANCH_NAME" =~ ^factory/[a-z0-9][a-z0-9._/-]{1,80}$ ]]; then
+            echo "::error::Invalid branch name '$BRANCH_NAME'."
+            exit 1
+          fi
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::error::No changes staged to commit."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "feat(factory): implement ${PIPELINE_ID}"
+
+          git -c url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf="https://github.com/" \
+            push --force-with-lease origin "HEAD:refs/heads/$BRANCH_NAME"
+
+          {
+            echo "### 2. Implement — Branch Published"
+            echo "- **Pipeline** : \`$PIPELINE_ID\`"
+            echo "- **Branche** : \`$BRANCH_NAME\` (\`$(git rev-parse --short HEAD)\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  lint:
+    name: "3. Lint <-> Fix-Lint (max 2 fixes)"
+    needs: [plan, implement]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      issues: write
+      copilot-requests: write
+    outputs:
+      attempts_used: ${{ steps.lint_loop.outputs.attempts_used }}
+    steps:
+      - name: Checkout factory branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.branch_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install project dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run Lint <-> Fix-Lint loop (max 2 fixes)
         id: lint_loop
         shell: bash
         env:
-          PIPELINE_ID: ${{ steps.ctx.outputs.pipeline_id }}
-          BRANCH_NAME: ${{ steps.ctx.outputs.branch_name }}
-          ISSUE_NUMBER: ${{ steps.ctx.outputs.issue_number }}
+          PIPELINE_ID: ${{ needs.plan.outputs.pipeline_id }}
+          BRANCH_NAME: ${{ needs.plan.outputs.branch_name }}
+          ISSUE_NUMBER: ${{ needs.plan.outputs.issue_number }}
           COPILOT_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
           COPILOT_MODEL: ${{ inputs.model }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -303,6 +413,23 @@ jobs:
             MODEL_ARGS=(--model "$COPILOT_MODEL")
           fi
 
+          ensure_copilot_cli() {
+            if command -v copilot >/dev/null 2>&1; then
+              return 0
+            fi
+            local tmp_dir
+            tmp_dir=$(mktemp -d)
+            local archive="${tmp_dir}/copilot-linux-x64.tar.gz"
+            curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/github/copilot-cli/releases/download/${COPILOT_CLI_VERSION}/copilot-linux-x64.tar.gz" -o "$archive"
+            printf '%s  %s\n' "$COPILOT_CLI_SHA256" "$archive" | sha256sum -c -
+            tar -xzf "$archive" -C "$tmp_dir"
+            mkdir -p "${HOME}/.local/bin"
+            install -m 0755 "${tmp_dir}/copilot" "${HOME}/.local/bin/copilot"
+            export PATH="${HOME}/.local/bin:${PATH}"
+            rm -rf "$tmp_dir"
+            copilot --version
+          }
+
           for attempt in 0 1 2; do
             echo "=== Lint check (fix attempt $attempt/2) ==="
             set +e
@@ -313,7 +440,7 @@ jobs:
 
             if [[ "$LINT_EXIT" -eq 0 ]]; then
               echo "attempts_used=$attempt" >> "$GITHUB_OUTPUT"
-              echo "- **Lint** : ✅ passé (\`$attempt/2\` correction(s))" >> "$GITHUB_STEP_SUMMARY"
+              echo "### 3. Lint — ✅ passé (\`$attempt/2\` correction(s))" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
 
@@ -321,16 +448,15 @@ jobs:
               RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
               EXCERPT=$(tail -n 60 /tmp/lint-error.log)
 
-              {
-                echo "- **Lint** : ❌ toujours en échec après 2 tentatives — workflow annulé (aucune branche poussée, aucune PR créée)."
-              } >> "$GITHUB_STEP_SUMMARY"
+              echo "### 3. Lint — ❌ toujours en échec après 2 tentatives (PR non créée, branche \`$BRANCH_NAME\` conservée)" >> "$GITHUB_STEP_SUMMARY"
 
               if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
                 cat <<EOF > /tmp/lint-fail-comment.md
           ### ❌ Factory CLI interrompu — Lint toujours en échec après 2 tentatives
 
           - **Pipeline** : \`$PIPELINE_ID\`
-          - **Branche distante / PR** : non créées
+          - **Branche conservée pour investigation** : \`$BRANCH_NAME\`
+          - **Pull Request** : non créée
           - **Run** : $RUN_URL
 
           <details>
@@ -350,6 +476,7 @@ jobs:
 
             NEXT_FIX=$((attempt + 1))
             echo "=== Running fix-lint ($NEXT_FIX/2) via Copilot CLI ==="
+            ensure_copilot_cli
 
             {
               printf 'You are the lint-fixing agent (attempt %s of 2).\n\n' "$NEXT_FIX"
@@ -386,58 +513,77 @@ jobs:
               git status --short
               exit 1
             fi
+
+            git add -A
+            if ! git diff --cached --quiet; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git commit -m "fix(lint): resolve Biome lint errors (attempt ${NEXT_FIX}/2)"
+              git -c url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf="https://github.com/" \
+                push origin "HEAD:refs/heads/$BRANCH_NAME"
+            else
+              echo "::warning::fix-lint ($NEXT_FIX/2) produced no staged diff; re-running lint."
+            fi
           done
 
-      - name: "5. Publish branch (déterministe)"
-        shell: bash
-        env:
-          PIPELINE_ID: ${{ steps.ctx.outputs.pipeline_id }}
-          BRANCH_NAME: ${{ steps.ctx.outputs.branch_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
+      - name: Upload lint log artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: factory-lint-log
+          path: /tmp/lint-error.log
+          retention-days: 7
+          if-no-files-found: ignore
 
-          if git status --porcelain | grep -Eq '(\.github/workflows/|\.env(\.|$))'; then
-            echo "::error::Refusing to publish protected files."
-            git status --short
-            exit 1
-          fi
+  create_pr:
+    name: "4. Create Draft PR (déterministe)"
+    needs: [plan, lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      pr_number: ${{ steps.pr.outputs.number }}
+      pr_url: ${{ steps.pr.outputs.url }}
+    steps:
+      - name: Download plan artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: factory-plan
+          path: /tmp/factory-plan
 
-          git add -A
-          if git diff --cached --quiet; then
-            echo "::error::No changes staged to commit."
-            exit 1
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "feat(factory): implement ${PIPELINE_ID}"
-
-          git -c url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf="https://github.com/" \
-            push --force-with-lease origin "HEAD:refs/heads/$BRANCH_NAME"
-
-          echo "- **Branche publiée** : \`$BRANCH_NAME\` (\`$(git rev-parse --short HEAD)\`)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: "6. Create draft PR (déterministe)"
+      - name: Create or reuse draft Pull Request
         id: pr
         shell: bash
         env:
-          PIPELINE_ID: ${{ steps.ctx.outputs.pipeline_id }}
-          BASE_REF: ${{ steps.ctx.outputs.base_ref }}
-          BRANCH_NAME: ${{ steps.ctx.outputs.branch_name }}
-          ISSUE_NUMBER: ${{ steps.ctx.outputs.issue_number }}
-          LINT_ATTEMPTS: ${{ steps.lint_loop.outputs.attempts_used }}
+          PIPELINE_ID: ${{ needs.plan.outputs.pipeline_id }}
+          BASE_REF: ${{ needs.plan.outputs.base_ref }}
+          BRANCH_NAME: ${{ needs.plan.outputs.branch_name }}
+          ISSUE_NUMBER: ${{ needs.plan.outputs.issue_number }}
+          LINT_ATTEMPTS: ${{ needs.lint.outputs.attempts_used }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
+          EXISTING_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH_NAME" --state open --json number,url --jq '.[0] // empty')
+          if [[ -n "$EXISTING_PR" ]]; then
+            PR_NUMBER=$(printf '%s' "$EXISTING_PR" | jq -r '.number')
+            PR_URL=$(printf '%s' "$EXISTING_PR" | jq -r '.url')
+            echo "Reusing existing open PR #$PR_NUMBER ($PR_URL)"
+            echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "url=$PR_URL" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PLAN_FILE="/tmp/factory-plan/factory-plan.md"
           PR_TITLE="[Factory] $PIPELINE_ID"
-          FIRST_HEADING=$(grep -m 1 '^# ' /tmp/factory-plan.md | sed 's/^# //' | tr -d '\r' || true)
+          FIRST_HEADING=$(grep -m 1 '^# ' "$PLAN_FILE" | sed 's/^# //' | tr -d '\r' || true)
           if [[ -n "$FIRST_HEADING" ]]; then
             PR_TITLE="[Factory] ${FIRST_HEADING:0:90}"
           fi
 
-          PLAN_EXCERPT=$(head -c 6000 /tmp/factory-plan.md)
+          PLAN_EXCERPT=$(head -c 6000 "$PLAN_FILE")
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           ISSUE_LINE=""
           if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -476,15 +622,48 @@ jobs:
           PR_NUMBER=$(gh pr view "$PR_URL" --repo "$GITHUB_REPOSITORY" --json number --jq '.number')
           echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
           echo "url=$PR_URL" >> "$GITHUB_OUTPUT"
-          echo "- **Pull Request** : #$PR_NUMBER ($PR_URL)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 4. Create PR — #$PR_NUMBER ($PR_URL)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: "7-8. CI <-> Fix-CI loop (max 2 fixes)"
+  ci:
+    name: "5. CI <-> Fix-CI (max 2 fixes)"
+    needs: [plan, lint, create_pr]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      copilot-requests: write
+    steps:
+      - name: Checkout factory branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.branch_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install project dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: factory-plan
+          path: /tmp/factory-plan
+
+      - name: Run CI <-> Fix-CI loop (max 2 fixes)
         shell: bash
         env:
-          PIPELINE_ID: ${{ steps.ctx.outputs.pipeline_id }}
-          BRANCH_NAME: ${{ steps.ctx.outputs.branch_name }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          LINT_ATTEMPTS: ${{ steps.lint_loop.outputs.attempts_used }}
+          PIPELINE_ID: ${{ needs.plan.outputs.pipeline_id }}
+          BRANCH_NAME: ${{ needs.plan.outputs.branch_name }}
+          PR_NUMBER: ${{ needs.create_pr.outputs.pr_number }}
+          LINT_ATTEMPTS: ${{ needs.lint.outputs.attempts_used }}
           COPILOT_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
           COPILOT_MODEL: ${{ inputs.model }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -497,6 +676,23 @@ jobs:
           fi
 
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          ensure_copilot_cli() {
+            if command -v copilot >/dev/null 2>&1; then
+              return 0
+            fi
+            local tmp_dir
+            tmp_dir=$(mktemp -d)
+            local archive="${tmp_dir}/copilot-linux-x64.tar.gz"
+            curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/github/copilot-cli/releases/download/${COPILOT_CLI_VERSION}/copilot-linux-x64.tar.gz" -o "$archive"
+            printf '%s  %s\n' "$COPILOT_CLI_SHA256" "$archive" | sha256sum -c -
+            tar -xzf "$archive" -C "$tmp_dir"
+            mkdir -p "${HOME}/.local/bin"
+            install -m 0755 "${tmp_dir}/copilot" "${HOME}/.local/bin/copilot"
+            export PATH="${HOME}/.local/bin:${PATH}"
+            rm -rf "$tmp_dir"
+            copilot --version
+          }
 
           run_ci_suite() {
             FAILED_STEPS=()
@@ -545,7 +741,7 @@ jobs:
           EOF
               gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file /tmp/pr-success.md
 
-              echo "- **CI** : ✅ passée (\`$attempt/2\` correction(s)) — PR #$PR_NUMBER passée en **Ready for review**." >> "$GITHUB_STEP_SUMMARY"
+              echo "### 5. CI — ✅ passée (\`$attempt/2\` correction(s)) — PR #$PR_NUMBER passée en **Ready for review**" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
 
@@ -571,7 +767,7 @@ jobs:
           - **Étapes en échec** : \`$FAILED_LIST\`
           - **Corrections lint utilisées** : \`$LINT_ATTEMPTS/2\`
           - **Corrections CI utilisées** : \`2/2\`
-          - **Run** : $RUN_URL (artefact \`factory-cli-logs\`)
+          - **Run** : $RUN_URL (artefact \`factory-ci-log\`)
 
           <details>
           <summary>Extrait des erreurs CI restantes</summary>
@@ -583,13 +779,14 @@ jobs:
           EOF
               gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file /tmp/pr-failure.md
 
-              echo "- **CI** : ❌ toujours en échec (\`$FAILED_LIST\`) après 2 tentatives — PR #$PR_NUMBER conservée en **draft**." >> "$GITHUB_STEP_SUMMARY"
+              echo "### 5. CI — ❌ toujours en échec (\`$FAILED_LIST\`) après 2 tentatives — PR #$PR_NUMBER conservée en **draft**" >> "$GITHUB_STEP_SUMMARY"
               echo "::error::CI still failing ($FAILED_LIST) after 2 fix-ci attempts. PR #$PR_NUMBER left in draft."
               exit 1
             fi
 
             NEXT_FIX=$((attempt + 1))
             echo "=== Running fix-ci ($NEXT_FIX/2) via Copilot CLI ==="
+            ensure_copilot_cli
 
             cat <<EOF > /tmp/pr-retry.md
           ### 🔁 CI en échec — Lancement de \`fix-ci\` (tentative $NEXT_FIX/2)
@@ -603,7 +800,7 @@ jobs:
               printf 'You are the CI-fixing agent (attempt %s of 2).\n\n' "$NEXT_FIX"
               printf 'Failing CI checks: %s\n\n' "$FAILED_LIST"
               cat <<'EOF'
-          Read `/tmp/ci-error.log` and `/tmp/factory-plan.md`.
+          Read `/tmp/ci-error.log` and `/tmp/factory-plan/factory-plan.md`.
           Fix the root causes of every failing CI check while preserving the planned behavior and existing test expectations.
           Do not weaken tests or disable lint/typecheck rules.
           Verify locally before finishing with:
@@ -647,6 +844,8 @@ jobs:
 
             git add -A
             if ! git diff --cached --quiet; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
               git commit -m "fix(ci): resolve CI failures (attempt ${NEXT_FIX}/2)"
               git -c url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf="https://github.com/" \
                 push origin "HEAD:refs/heads/$BRANCH_NAME"
@@ -655,14 +854,11 @@ jobs:
             fi
           done
 
-      - name: Upload pipeline plan and logs artifacts
+      - name: Upload CI log artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: factory-cli-logs
-          path: |
-            /tmp/factory-plan.md
-            /tmp/lint-error.log
-            /tmp/ci-error.log
+          name: factory-ci-log
+          path: /tmp/ci-error.log
           retention-days: 7
           if-no-files-found: ignore
