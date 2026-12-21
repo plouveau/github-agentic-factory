@@ -4,7 +4,7 @@ run-name: "Factory CLI [${{ inputs.slug || inputs.issue_number || github.event.i
 
 on:
   issues:
-    types: [labeled]
+    types: [status_changed]
   workflow_dispatch:
     inputs:
       task:
@@ -45,8 +45,8 @@ concurrency:
 
 jobs:
   start_task:
-    name: "0. Start Task (todo -> in-progress)"
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'todo' && github.event.issue.state == 'open') }}
+    name: "0. Start Task (Todo -> In progress)"
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && (github.event.status.category == 'planned' || github.event.issue.status.category == 'planned') && github.event.issue.state == 'open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -56,7 +56,7 @@ jobs:
       base_ref: ${{ steps.start.outputs.base_ref }}
       slug: ${{ steps.start.outputs.slug }}
     steps:
-      - name: Transition task to in-progress
+      - name: Transition issue status to In progress
         id: start
         shell: bash
         env:
@@ -81,21 +81,15 @@ jobs:
           fi
 
           if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
-            gh label create "in-progress" \
-              --repo "$GITHUB_REPOSITORY" \
-              --color "FBCA04" \
-              --description "Factory pipeline in progress" 2>/dev/null || true
-
-            gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "todo" 2>/dev/null || true
-            gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-review" 2>/dev/null || true
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}" \
+              -f status="In progress" > /dev/null
             gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "factory-failed" 2>/dev/null || true
-            gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "in-progress"
 
             {
               echo "### 0. Start Task"
               echo "- **Déclencheur** : \`$EVENT_NAME\`"
               echo "- **Issue** : #$ISSUE_NUMBER"
-              echo "- **Transition** : \`todo\` → \`in-progress\`"
+              echo "- **Statut** : \`Todo\` → \`In progress\`"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             {
@@ -518,11 +512,12 @@ jobs:
               echo "### 3. Lint — ❌ toujours en échec après 2 tentatives (PR non créée, branche \`$BRANCH_NAME\` conservée)" >> "$GITHUB_STEP_SUMMARY"
 
               if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+                gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}" \
+                  -f status="Backlog" > /dev/null || true
                 gh label create "factory-failed" \
                   --repo "$GITHUB_REPOSITORY" \
                   --color "B60205" \
                   --description "Factory pipeline failed after max automatic fix attempts" 2>/dev/null || true
-                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-progress" 2>/dev/null || true
                 gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "factory-failed" || true
 
                 cat <<EOF > /tmp/lint-fail-comment.md
@@ -806,14 +801,9 @@ jobs:
               gh pr ready "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
 
               if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
-                gh label create "in-review" \
-                  --repo "$GITHUB_REPOSITORY" \
-                  --color "0E8A16" \
-                  --description "Factory PR ready for review" 2>/dev/null || true
-                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-progress" 2>/dev/null || true
-                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "todo" 2>/dev/null || true
+                gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}" \
+                  -f status="In review" > /dev/null
                 gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "factory-failed" 2>/dev/null || true
-                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "in-review" || true
               fi
 
               cat <<EOF > /tmp/pr-success.md
@@ -843,7 +833,8 @@ jobs:
               gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "factory-failed" || true
 
               if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
-                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-progress" 2>/dev/null || true
+                gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}" \
+                  -f status="Backlog" > /dev/null || true
                 gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "factory-failed" || true
               fi
 
