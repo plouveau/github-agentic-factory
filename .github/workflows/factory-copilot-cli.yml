@@ -1,8 +1,10 @@
 name: "Factory: Single-File Implementation (Copilot CLI)"
 
-run-name: "Factory CLI [${{ inputs.slug || inputs.issue_number || github.run_id }}]"
+run-name: "Factory CLI [${{ inputs.slug || inputs.issue_number || github.event.issue.number || github.run_id }}]"
 
 on:
+  issues:
+    types: [labeled]
   workflow_dispatch:
     inputs:
       task:
@@ -38,12 +40,77 @@ env:
   COPILOT_CLI_SHA256: b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87
 
 concurrency:
-  group: factory-cli-${{ inputs.issue_number || inputs.slug || github.run_id }}
+  group: factory-cli-${{ github.event.issue.number || inputs.issue_number || inputs.slug || github.run_id }}
   cancel-in-progress: false
 
 jobs:
+  start_task:
+    name: "0. Start Task (todo -> in-progress)"
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.label.name == 'todo' && github.event.issue.state == 'open') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    outputs:
+      issue_number: ${{ steps.start.outputs.issue_number }}
+      base_ref: ${{ steps.start.outputs.base_ref }}
+      slug: ${{ steps.start.outputs.slug }}
+    steps:
+      - name: Transition task to in-progress
+        id: start
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ISSUE_NUMBER: ${{ github.event.issue.number }}
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          TASK_INPUT: ${{ inputs.task }}
+          BASE_REF: ${{ inputs.base_ref || github.event.repository.default_branch || 'main' }}
+          RAW_SLUG: ${{ inputs.slug }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          ISSUE_NUMBER="$INPUT_ISSUE_NUMBER"
+          if [[ "$EVENT_NAME" == "issues" ]]; then
+            ISSUE_NUMBER="$EVENT_ISSUE_NUMBER"
+          fi
+
+          if [[ -z "$TASK_INPUT" && ! "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Fournir au moins 'task' ou un 'issue_number' valide."
+            exit 1
+          fi
+
+          if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+            gh label create "in-progress" \
+              --repo "$GITHUB_REPOSITORY" \
+              --color "FBCA04" \
+              --description "Factory pipeline in progress" 2>/dev/null || true
+
+            gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "todo" 2>/dev/null || true
+            gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-review" 2>/dev/null || true
+            gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "factory-failed" 2>/dev/null || true
+            gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "in-progress"
+
+            {
+              echo "### 0. Start Task"
+              echo "- **Déclencheur** : \`$EVENT_NAME\`"
+              echo "- **Issue** : #$ISSUE_NUMBER"
+              echo "- **Transition** : \`todo\` → \`in-progress\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### 0. Start Task"
+              echo "- **Déclencheur** : \`$EVENT_NAME\` (tâche libre sans issue associée)"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "issue_number=$ISSUE_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+          echo "slug=$RAW_SLUG" >> "$GITHUB_OUTPUT"
+
   plan:
     name: "1. Plan (Copilot CLI)"
+    needs: [start_task]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -59,7 +126,7 @@ jobs:
       - name: Checkout base branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.base_ref || 'main' }}
+          ref: ${{ needs.start_task.outputs.base_ref }}
           persist-credentials: false
 
       - name: Install Copilot CLI (pinned release + SHA256)
@@ -82,9 +149,9 @@ jobs:
         shell: bash
         env:
           TASK_INPUT: ${{ inputs.task }}
-          ISSUE_NUMBER: ${{ inputs.issue_number }}
-          RAW_SLUG: ${{ inputs.slug }}
-          BASE_REF: ${{ inputs.base_ref || 'main' }}
+          ISSUE_NUMBER: ${{ needs.start_task.outputs.issue_number }}
+          RAW_SLUG: ${{ needs.start_task.outputs.slug }}
+          BASE_REF: ${{ needs.start_task.outputs.base_ref }}
           RUN_ID: ${{ github.run_id }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -451,6 +518,13 @@ jobs:
               echo "### 3. Lint — ❌ toujours en échec après 2 tentatives (PR non créée, branche \`$BRANCH_NAME\` conservée)" >> "$GITHUB_STEP_SUMMARY"
 
               if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+                gh label create "factory-failed" \
+                  --repo "$GITHUB_REPOSITORY" \
+                  --color "B60205" \
+                  --description "Factory pipeline failed after max automatic fix attempts" 2>/dev/null || true
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-progress" 2>/dev/null || true
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "factory-failed" || true
+
                 cat <<EOF > /tmp/lint-fail-comment.md
           ### ❌ Factory CLI interrompu — Lint toujours en échec après 2 tentatives
 
@@ -663,6 +737,7 @@ jobs:
           PIPELINE_ID: ${{ needs.plan.outputs.pipeline_id }}
           BRANCH_NAME: ${{ needs.plan.outputs.branch_name }}
           PR_NUMBER: ${{ needs.create_pr.outputs.pr_number }}
+          ISSUE_NUMBER: ${{ needs.plan.outputs.issue_number }}
           LINT_ATTEMPTS: ${{ needs.lint.outputs.attempts_used }}
           COPILOT_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
           COPILOT_MODEL: ${{ inputs.model }}
@@ -730,6 +805,17 @@ jobs:
             if run_ci_suite; then
               gh pr ready "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
 
+              if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+                gh label create "in-review" \
+                  --repo "$GITHUB_REPOSITORY" \
+                  --color "0E8A16" \
+                  --description "Factory PR ready for review" 2>/dev/null || true
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-progress" 2>/dev/null || true
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "todo" 2>/dev/null || true
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "factory-failed" 2>/dev/null || true
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "in-review" || true
+              fi
+
               cat <<EOF > /tmp/pr-success.md
           ### ✅ Factory CLI Pipeline réussi — PR prête pour revue
 
@@ -753,9 +839,13 @@ jobs:
               gh label create "factory-failed" \
                 --repo "$GITHUB_REPOSITORY" \
                 --color "B60205" \
-                --description "Factory pipeline failed after max automatic fix attempts" \
-                --force || true
+                --description "Factory pipeline failed after max automatic fix attempts" 2>/dev/null || true
               gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "factory-failed" || true
+
+              if [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]; then
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label "in-progress" 2>/dev/null || true
+                gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "factory-failed" || true
+              fi
 
               cat <<EOF > /tmp/pr-failure.md
           ### ❌ Factory CLI Pipeline en échec — CI toujours rouge après 2 tentatives
